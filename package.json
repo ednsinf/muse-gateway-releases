@@ -1,0 +1,78 @@
+{
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "categories": [
+    "Other"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "museGateway.menu",
+        "title": "Muse Gateway: Menu"
+      },
+      {
+        "command": "museGateway.start",
+        "title": "Muse Gateway: Iniciar"
+      },
+      {
+        "command": "museGateway.stop",
+        "title": "Muse Gateway: Parar"
+      },
+      {
+        "command": "museGateway.restart",
+        "title": "Muse Gateway: Reiniciar"
+      },
+      {
+        "command": "museGateway.openLog",
+        "title": "Muse Gateway: Abrir log"
+      },
+      {
+        "command": "museGateway.openRuntime",
+        "title": "Muse Gateway: Abrir pasta do runtime"
+      },
+      {
+        "command": "museGateway.renewCookies",
+        "title": "Muse Gateway: Renovar cookies de login"
+      }
+    ],
+    "configuration": {
+      "properties": {
+        "museGateway.autoStart": {
+          "default": true,
+          "description": "Inicia o gateway automaticamente quando o VS Code abre.",
+          "type": "boolean"
+        },
+        "museGateway.legacyDir": {
+          "default": "C:\\Muse\\muse-gateway",
+          "description": "Instalação antiga do gateway, de onde cookies e chave são importados na primeira execução.",
+          "type": "string"
+        },
+        "museGateway.port": {
+          "default": 18081,
+          "description": "Porta local do gateway.",
+          "type": "number"
+        },
+        "museGateway.runtimeDir": {
+          "default": "",
+          "description": "Pasta do runtime do gateway (código, venv, cookies e chave). Vazio = ~/.muse-gateway.",
+          "type": "string"
+        }
+      },
+      "title": "Muse Gateway"
+    }
+  },
+  "description": "Roda e supervisiona o muse-gateway dentro do VS Code: sobe sozinho, reinicia se cair e mostra o status na barra. Expõe a sessão do Muse (muse.ai) como API local para o Claude Code e outros clientes.",
+  "displayName": "Muse Gateway",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "license": "UNLICENSED",
+  "main": "./extension.js",
+  "name": "muse-gateway",
+  "publisher": "edney",
+  "scripts": {
+    "package": "vsce package"
+  },
+  "version": "1.2.18"
+}
