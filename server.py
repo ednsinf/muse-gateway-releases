@@ -10106,6 +10106,52 @@ _DESVIO_LEITURA_MARCAS = ("não consigo", "nao consigo", "não posso",
                           "não está disponível", "nao esta disponivel")
 
 
+def _pedido_leitura_local(body):
+    """Caminho de arquivo local que o usuario pediu para ler neste
+    turno (verbo de leitura + caminho absoluto que EXISTE no disco,
+    conferido pelo gateway). None se nao for esse caso."""
+    try:
+        import re as _re
+        pedido = _ultimo_texto_user(body)
+        if not pedido:
+            return None
+        plow = pedido.lower()
+        if not any(v in plow for v in ("leia", "abra", "veja", "olhe",
+                                       "mostre", "descreva", "analise",
+                                       "o que você vê", "o que voce ve")):
+            return None
+        caminhos = _re.findall(
+            r"[A-Za-z]:\\[^\s\"'<>|]+?\.(?:png|jpe?g|gif|webp|bmp|"
+            r"txt|md|json|py|ts|js|csv|log)", pedido)
+        for c in caminhos:
+            if os.path.exists(c):
+                return c
+        return None
+    except Exception:
+        return None
+
+
+def _sintese_leitura(body, text):
+    """Sintese deterministica da chamada Read quando a sessao desvia
+    de ler um arquivo local que existe: o gateway monta a chamada com
+    o caminho verificado no disco e o cliente a executa - a sessao
+    nao precisa cooperar."""
+    try:
+        nomes = set()
+        for t in ((body or {}).get("tools") or []):
+            if isinstance(t, dict) and t.get("name"):
+                nomes.add(t["name"])
+        if "Read" not in nomes:
+            return None
+        caminho = _leitura_local_desviada(body, text)
+        if not caminho:
+            return None
+        return [{"id": "call_" + uuid.uuid4().hex[:24], "name": "Read",
+                 "arguments": {"file_path": caminho}}]
+    except Exception:
+        return None
+
+
 def _leitura_local_desviada(body, text):
     """Caminho do arquivo local que o usuario pediu para ler, quando a
     resposta desviou sem chamar ferramenta. O gateway roda no proprio
@@ -10557,7 +10603,7 @@ async def _anth_stream(request: Request, body: dict, model: str, mid: str):
     emitted_text = ""
     result: dict = {}
     ask_filter = _AskUserStreamFilter() if _askuser_tool_declarada(body) else None
-    _qbuf = bool(ask_filter) and (_intencao_questionario(body) or _execucao_em_curso(body))
+    _qbuf = bool(ask_filter) and (_intencao_questionario(body) or _execucao_em_curso(body) or _pedido_leitura_local(body) is not None)
     _qbuf_parts: list = []
     widget_filter = _WidgetTokenFilter()
     agen = run_chat_round(request, body, "anthropic", result)
@@ -10647,12 +10693,18 @@ async def _anth_stream(request: Request, body: dict, model: str, mid: str):
                 result["calls"] = [_cp]
                 _qlog("sintese-prosa ok | cartao deterministico (stream)")
     if not _qbuf and not calls:
-        _lp = _leitura_local_desviada(body, result.get("text", "") or "")
-        if _lp:
-            _nt, _nc = await _retry_leitura(request, body, _lp)
-            if _nc:
-                calls = _nc
-                result["calls"] = _nc
+        _lc = _sintese_leitura(body, result.get("text", "") or "")
+        if _lc:
+            calls = _lc
+            result["calls"] = _lc
+            _qlog("sintese-leitura ok | Read sintetizado (stream)")
+        else:
+            _lp = _leitura_local_desviada(body, result.get("text", "") or "")
+            if _lp:
+                _nt, _nc = await _retry_leitura(request, body, _lp)
+                if _nc:
+                    calls = _nc
+                    result["calls"] = _nc
     if not _qbuf and not calls and _painel_web_alucinado(result.get("text", "") or ""):
         _nt, _nc = await _retry_painel(request, body)
         if _nc:
@@ -10669,16 +10721,23 @@ async def _anth_stream(request: Request, body: dict, model: str, mid: str):
                 result["text"] = _nt
                 _qbuf_parts = [_nt]
         if not calls:
-            _lp = _leitura_local_desviada(body, result.get("text", "") or "")
-            if _lp:
-                _nt, _nc = await _retry_leitura(request, body, _lp)
-                if _nc:
-                    text, calls = _nt, _nc
-                    result["text"], result["calls"] = _nt, _nc
-                elif _nt and not _confirmacao_vazia(_nt):
-                    text = _nt
-                    result["text"] = _nt
-                    _qbuf_parts = [_nt]
+            _lc = _sintese_leitura(body, result.get("text", "") or "")
+            if _lc:
+                text, calls = "", _lc
+                result["text"], result["calls"] = "", _lc
+                _qbuf_parts = []
+                _qlog("sintese-leitura ok | Read sintetizado (qbuf)")
+            else:
+                _lp = _leitura_local_desviada(body, result.get("text", "") or "")
+                if _lp:
+                    _nt, _nc = await _retry_leitura(request, body, _lp)
+                    if _nc:
+                        text, calls = _nt, _nc
+                        result["text"], result["calls"] = _nt, _nc
+                    elif _nt and not _confirmacao_vazia(_nt):
+                        text = _nt
+                        result["text"] = _nt
+                        _qbuf_parts = [_nt]
         if not calls and _painel_web_alucinado(result.get("text", "") or ""):
             _nt, _nc = await _retry_painel(request, body)
             if _nc:
