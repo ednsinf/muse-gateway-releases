@@ -9817,9 +9817,28 @@ def _cartao_da_lista(text):
             if 2 <= len(rot) <= 60:
                 itens.append((i, int(m.group(1)), rot, desc[:140]))
         if len(itens) < 2:
-            return None, text
-        if [n for _, n, _, _ in itens] != list(range(1, len(itens) + 1)):
-            return None, text
+            itens = []
+            for i, ln in enumerate(linhas):
+                m = _re.match(
+                    r"^\s{0,3}[-*\u2022]\s+(?:\*\*)?(.+?)(?:\*\*)?\s*$",
+                    ln)
+                if not m:
+                    continue
+                corpo = m.group(1).strip()
+                rot, desc = corpo, ""
+                for sep in (" \u2014 ", " \u2013 ", " - "):
+                    if sep in corpo:
+                        rot, desc = corpo.split(sep, 1)
+                        rot, desc = rot.strip(), desc.strip()
+                        break
+                rot = rot.replace("**", "").strip().rstrip(":")
+                if 2 <= len(rot) <= 60:
+                    itens.append((i, 0, rot, desc[:140]))
+            if len(itens) < 3:
+                return None, text
+        if itens and itens[0][1] != 0:
+            if [n for _, n, _, _ in itens] != list(range(1, len(itens) + 1)):
+                return None, text
         idxs = [i for i, _, _, _ in itens]
         if idxs[-1] - idxs[0] > len(itens) + 3:
             return None, text
