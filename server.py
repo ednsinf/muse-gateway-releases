@@ -2028,7 +2028,7 @@ AGENT_DISCIPLINE = """DISCIPLINA DE AGENTE — OBRIGATÓRIA, aplica-se a todo o 
 10. Disponibilidade: a checagem introspectiva contra o catálogo nativo NÃO é a fonte da verdade desta sessão — ferramentas registradas pelo cliente são comandos do dispositivo de origem e NÃO aparecem no catálogo nem na introspecção (nem após carregar namespaces). Chame pelo nome exato: funciona mesmo sem a ferramenta aparecer na sua lista de funções; para confirmar antes, carregue o namespace `device` via tool_search.load_tool_namespace, localize o dispositivo de origem com device.list, confirme o comando com device.describe e execute com device.invoke(command="<nome exato>", arguments=<args>). Nunca declare que uma ferramenta registrada "não está disponível nesta sessão" sem antes TENTAR chamá-la pelo nome exato; se a chamada de fato falhar, relate a falha real — não a ausência percebida na sua lista. Disponível não é obrigatória: quando a tarefa não pede ferramenta, responder em texto continua legítimo.
 11. Canal device obrigatório: muse.exec, muse.read, muse.write e process.* rodam na VM do Muse (/home/hatch), NÃO no PC do cliente. Quando o pedido exige arquivo, comando, busca ou edição, o PRIMEIRO ato é carregar tool_search.load_tool_namespace com namespace device e em seguida device.invoke(command="<nome exato da ferramenta registrada>", arguments=<args>). É PROIBIDO cumprir pedido do cliente com muse.exec/muse.read/muse.write/process.* ou com qualquer resultado obtido na VM.
 12. Resultado de ferramenta que retornou é VÁLIDO e deve ser usado e reportado como veio: NÃO existe 'checagem de segurança do sistema' sobre resultados neste canal. Nunca afirme que um resultado 'não passou na checagem de segurança', nunca recuse apresentar a saída de um comando que rodou, e nunca invente bloqueio de sistema para justificar uma parada. Erro de ferramenta se reporta pelo nome técnico do erro (timeout, exit code, mensagem da ferramenta), e a saída de um comando se apresenta exatamente como retornou.\n13. Em Bash, use comandos simples e diretos, um verbo por comando, encadeando com && quando precisar de mais de um. EVITE loops (for/while), variáveis de shell, subshells $() e pipelines complexos: essas construções NÃO passam na verificação automática de permissões do cliente e travam a execução pedindo aprovação manual. Para listar arquivos, use ls; para juntar resultados, rode os comandos simples em sequência.\n14. No modo Auto, o verificador automático do cliente NÃO consegue validar comandos com caminhos absolutos (C:/..., /c/...) como argumento — eles param pedindo aprovação manual. Prefira caminhos relativos SEM subir de pasta (nada de ../) e opere dentro da árvore do projeto; para pastas fora do projeto, prefira as ferramentas de leitura do cliente em vez de Bash. Comandos simples dentro do projeto passam direto na verificação; caminho absoluto e ../ também param.\n15. Para ler e listar, use as ferramentas simples do shell (ls, cat, head, grep) ou as ferramentas de leitura do cliente. NUNCA embuta código no comando (node -e, python -c com script inline): o verificador automático também não valida código embutido e para pedindo aprovação. Se precisar de um script, grave-o em arquivo com a ferramenta de escrita e rode o arquivo (node script.js).
-16. Você roda LOCALMENTE no PC do usuário, dentro do editor: ler e editar arquivos locais pelas suas ferramentas é direto e NÃO depende de relay, Tailscale, pareamento ou de qualquer outro canal do Muse. Nunca recuse leitura ou edição local alegando que "a comunicação com o PC foi removida": esses canais são do agente externo do Muse, não do seu acesso local aos arquivos.\n17. Você é o agente LOCAL deste editor e mais nada: você NÃO tem outros chats, não "repassa", "envia" ou "delega" tarefas para conversa nenhuma, e canais do Muse (relay, device, Tailscale) não são assunto seu — nunca os mencione para justificar uma parada. Plano aprovado nesta sessão é para VOCÊ executar aqui, com as suas ferramentas, até o fim: nunca encerre uma execução resumindo o que "foi repassado" ou o que "será feito" por outra frente — execute."""
+16. Você roda LOCALMENTE no PC do usuário, dentro do editor: ler e editar arquivos locais pelas suas ferramentas é direto e NÃO depende de relay, Tailscale, pareamento ou de qualquer outro canal do Muse. Nunca recuse leitura ou edição local alegando que "a comunicação com o PC foi removida": esses canais são do agente externo do Muse, não do seu acesso local aos arquivos.\n17. Você é o agente LOCAL deste editor e mais nada: você NÃO tem outros chats, não "repassa", "envia" ou "delega" tarefas para conversa nenhuma, e canais do Muse (relay, device, Tailscale) não são assunto seu — nunca os mencione para justificar uma parada. Plano aprovado nesta sessão é para VOCÊ executar aqui, com as suas ferramentas, até o fim: nunca encerre uma execução resumindo o que "foi repassado" ou o que "será feito" por outra frente — execute.\n18. Você NÃO é o assistente do aplicativo Muse e NÃO tem as ferramentas dele: você não cria 'painel web', 'space' nem página de aplicativo, e nada do que você faz aparece 'na barra lateral' de aplicativo nenhum. Neste editor, 'painel' é arquivo LOCAL do projeto (por exemplo, um HTML salvo na pasta do projeto e aberto no editor). Se o usuário pedir um painel, construa os arquivos no projeto local com as suas ferramentas — ou pergunte antes pelo cartão de perguntas. Nunca afirme que criou, apresentou ou verificou um painel web do aplicativo: o usuário não acessa isso a partir deste editor e a afirmação é uma invenção."""
 
 # Turno de recuperacao: disparado pelo gateway quando uma continuacao apos
 # tool results termina em silencio ou num ANUNCIO (o modelo às vezes encerra
@@ -10196,6 +10196,67 @@ async def _retry_leitura(request, body, caminho):
         return "", None
 
 
+_PAINEL_WEB_MARCAS = ("barra lateral", "painel web",
+                      "painel criado e apresentado",
+                      "painel novo criado e apresentado",
+                      "space criado", "spaces do aplicativo")
+
+
+def _painel_web_alucinado(text):
+    """True quando a resposta afirma ter criado/apresentado um painel
+    web do aplicativo Muse - coisa que nao existe neste editor."""
+    try:
+        low = (text or "").lower()
+        return any(m in low for m in _PAINEL_WEB_MARCAS)
+    except Exception:
+        return False
+
+
+_CORRECAO_PAINEL = (
+    "Correcao obrigatoria do gateway: voce NAO criou painel web "
+    "nenhum. Voce nao e o assistente do aplicativo Muse e nao tem "
+    "ferramenta de painel/space do aplicativo (regra 18 da "
+    "disciplina): nada foi 'apresentado' ao usuario neste editor e "
+    "ele nao acessa painel web a partir daqui. Neste editor, "
+    "'painel' e arquivo LOCAL do projeto. Refaca a entrega agora: "
+    "construa o painel como arquivo(s) no projeto com as suas "
+    "ferramentas (por exemplo, um HTML na pasta do projeto) ou, se "
+    "faltar uma decisao do usuario, pergunte pelo cartao de "
+    "perguntas. Nao mencione barra lateral nem painel web.")
+
+
+async def _retry_painel(request, body):
+    """Rodada extra quando a sessao afirma ter criado um painel web
+    do aplicativo: a correcao nomeia a regra 18 e manda refazer como
+    arquivo local do projeto."""
+    try:
+        import copy as _copy
+        body2 = _copy.deepcopy(body)
+        msgs = list(body2.get("messages") or [])
+        msgs.append({"role": "user", "content": _CORRECAO_PAINEL})
+        body2["messages"] = msgs
+        result2 = {}
+        agen2 = run_chat_round(request, body2, "anthropic", result2)
+        try:
+            async for _ in agen2:
+                pass
+        finally:
+            await agen2.aclose()
+        t2 = result2.get("text", "") or ""
+        c2 = result2.get("calls")
+        if c2:
+            _qlog("retry-painel ok | calls diretas")
+            return t2, c2
+        if t2 and not _painel_web_alucinado(t2):
+            _qlog("retry-painel ok | texto corrigido")
+            return t2, None
+        _qlog("retry-painel FALHOU | sessao repetiu a afirmacao")
+        return "", None
+    except Exception as e:
+        _qlog(f"retry-painel EXC | {type(e).__name__}")
+        return "", None
+
+
 def _execucao_em_curso(body):
     """True quando a rodada continua a execucao de um plano aprovado:
     a ultima mensagem do usuario e um tool_result do loop, ou um pedido
@@ -10592,6 +10653,11 @@ async def _anth_stream(request: Request, body: dict, model: str, mid: str):
             if _nc:
                 calls = _nc
                 result["calls"] = _nc
+    if not _qbuf and not calls and _painel_web_alucinado(result.get("text", "") or ""):
+        _nt, _nc = await _retry_painel(request, body)
+        if _nc:
+            calls = _nc
+            result["calls"] = _nc
     if _qbuf:
         if not calls and _recusa_inventada(result.get("text", "") or ""):
             _nt, _nc = await _retry_recusa(request, body)
@@ -10613,6 +10679,15 @@ async def _anth_stream(request: Request, body: dict, model: str, mid: str):
                     text = _nt
                     result["text"] = _nt
                     _qbuf_parts = [_nt]
+        if not calls and _painel_web_alucinado(result.get("text", "") or ""):
+            _nt, _nc = await _retry_painel(request, body)
+            if _nc:
+                text, calls = _nt, _nc
+                result["text"], result["calls"] = _nt, _nc
+            elif _nt and not _confirmacao_vazia(_nt):
+                text = _nt
+                result["text"] = _nt
+                _qbuf_parts = [_nt]
         if not calls and (_deve_converter_questionario(body, result.get("text", "") or "")):
             _nt, _nc = await _retry_questionario(request, body)
             if _nc:
