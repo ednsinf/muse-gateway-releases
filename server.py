@@ -4170,7 +4170,13 @@ QUESTIONS_REMINDER = ("\n\n[PERGUNTAS AO USUARIO - REGRA DESTE CLIENTE, AUTOMATI
                       "= false (select/radio); varias respostas = true (checkboxes). "
                       "Se o pedido for ambiguo ou tiver ramificacoes obvias, pergunte "
                       "ANTES de executar, pelo bloco - nunca chute nem pergunte em "
-                      "texto solto. NAO faca as perguntas em texto solto nem use "
+                      "texto solto. PERGUNTAR EM LISTA NUMERADA TAMBEM E PROIBIDO: "
+                      "se a sua resposta teria itens numerados ou letras "
+                      "para o usuario escolher, isso E o cartao - emita o "
+                      "bloco em vez da lista. Emitir o bloco e a forma "
+                      "OBRIGATORIA e mais eficaz de perguntar nesta sessao; "
+                      "perguntar em texto e a forma errada, sempre. NAO faca "
+                      "as perguntas em texto solto nem use "
                       "tokens de widget.]")
 # ---------- Visibilidade das tools registradas (vies de nome, 16/12) ----------
 # O protocolo muse NAO carrega lista de tools no prompt (o /chat/stream so
@@ -9781,7 +9787,100 @@ def _pergunta_decisao_no_fim(text):
         return False
 
 
+def _cartao_da_lista(text):
+    """Sintese deterministica do cartao a partir de uma LISTA NUMERADA
+    de opcoes em prosa (a sessao enumerou as opcoes em texto em vez de
+    emitir o bloco): as opcoes sao as palavras do proprio modelo.
+    So dispara com sinal de convite a escolha fora da lista e nunca
+    sobre texto com cara de plano."""
+    try:
+        import re as _re
+        t = (text or "").strip()
+        if not t or _eh_texto_plano(t) or "plano" in t[:160].lower():
+            return None, text
+        linhas = t.split("\n")
+        item_re = _re.compile(
+            r"^\s{0,3}(\d{1,2})[.)]\s+(?:\*\*)?(.+?)(?:\*\*)?\s*$")
+        itens = []
+        for i, ln in enumerate(linhas):
+            m = item_re.match(ln)
+            if not m:
+                continue
+            corpo = m.group(2).strip()
+            rot, desc = corpo, ""
+            for sep in (" \u2014 ", " \u2013 ", " - "):
+                if sep in corpo:
+                    rot, desc = corpo.split(sep, 1)
+                    rot, desc = rot.strip(), desc.strip()
+                    break
+            rot = rot.replace("**", "").strip().rstrip(":")
+            if 2 <= len(rot) <= 60:
+                itens.append((i, int(m.group(1)), rot, desc[:140]))
+        if len(itens) < 2:
+            return None, text
+        if [n for _, n, _, _ in itens] != list(range(1, len(itens) + 1)):
+            return None, text
+        idxs = [i for i, _, _, _ in itens]
+        if idxs[-1] - idxs[0] > len(itens) + 3:
+            return None, text
+        conjunto = set(idxs)
+        fora = "\n".join(l for j, l in enumerate(linhas)
+                         if j not in conjunto).lower()
+        sinais = ("me diz", "me fala", "quais ", "o que voc\u00ea quer",
+                  "o que voce quer", "posso incluir", "quer que eu",
+                  "escolh", "prefere", "toca n", "n\u00fameros que",
+                  "numeros que", "responda", "me confirm")
+        if not any(s in fora for s in sinais):
+            return None, text
+        cand = [l.strip() for j, l in enumerate(linhas)
+                if j not in conjunto and l.strip()]
+        perg = ""
+        for l in reversed(cand):
+            if "?" in l and len(l) <= 300:
+                perg = l
+                break
+        if not perg:
+            for l in reversed(cand):
+                if any(s in l.lower() for s in sinais) and len(l) <= 300:
+                    perg = l.rstrip(":").strip()
+                    break
+        if not perg:
+            return None, text
+        multi = any(m in fora for m in ("v\u00e1rias", "varias",
+                                        "ao mesmo tempo", "mais de um",
+                                        "pode ser v\u00e1rios",
+                                        "pode ser varios", "combinar",
+                                        "v\u00e1rios", "varios"))
+        opts = []
+        for _, _, rot, desc in itens:
+            o = {"label": rot[:1].upper() + rot[1:]}
+            if desc:
+                o["description"] = desc
+            opts.append(o)
+        perguntas = []
+        for k in range(0, len(opts), 4):
+            perguntas.append({
+                "question": perg,
+                "header": "Escolha",
+                "options": opts[k:k + 4],
+                "multiSelect": bool(multi)})
+        call = {"id": "call_" + uuid.uuid4().hex[:24],
+                "name": "AskUserQuestion",
+                "arguments": {"questions": perguntas}}
+        limpo = "\n".join(linhas[:idxs[0]]).strip()
+        return call, (limpo if limpo else text)
+    except Exception:
+        return None, text
+
+
 def _cartao_da_prosa(text):
+    _c, _l = _cartao_da_lista(text)
+    if _c:
+        _qlog("sintese-lista ok | cartao deterministico (lista numerada)")
+        return _c, _l
+    return _cartao_da_prosa_binaria(text)
+
+def _cartao_da_prosa_binaria(text):
     """Sintese deterministica do cartao a partir da pergunta final em
     prosa, para quando a rodada de conversao nao produz o bloco: a
     pergunta e as alternativas sao as palavras do proprio modelo -
