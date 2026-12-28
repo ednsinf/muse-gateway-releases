@@ -9625,6 +9625,12 @@ async def anthropic_messages(request: Request):
         if _nc:
             text, calls = _nt, _nc
             result["text"], result["calls"] = _nt, _nc
+        if not calls:
+            _cp, _tl = _cartao_da_prosa(text or "")
+            if _cp:
+                text, calls = _tl, [_cp]
+                result["text"], result["calls"] = _tl, [_cp]
+                _qlog("sintese-prosa ok | cartao deterministico (buffer)")
     if not calls and _execucao_em_curso(body) and _resposta_parada_execucao(body, text or ""):
         _nt, _nc = await _retry_continuacao(request, body)
         if _nc:
@@ -9773,6 +9779,58 @@ def _pergunta_decisao_no_fim(text):
         return any(m in trecho for m in _Q_MARCADORES)
     except Exception:
         return False
+
+
+def _cartao_da_prosa(text):
+    """Sintese deterministica do cartao a partir da pergunta final em
+    prosa, para quando a rodada de conversao nao produz o bloco: a
+    pergunta e as alternativas sao as palavras do proprio modelo -
+    nada depende de ele cooperar numa segunda rodada."""
+    try:
+        t = (text or "").strip()
+        if "?" not in t:
+            return None, text
+        fim = t.rfind("?")
+        ini = max(t.rfind(".", 0, fim), t.rfind("!", 0, fim),
+                  t.rfind("\n", 0, fim)) + 1
+        perg = t[ini:fim + 1].strip()
+        if not (12 <= len(perg) <= 280):
+            return None, text
+        low = perg.lower()
+        corte = max(low.rfind(", ou "), low.rfind(" ou "))
+        if corte < 0:
+            return None, text
+        alt_b = perg[corte:].lstrip(", ").strip()
+        if alt_b.lower().startswith("ou "):
+            alt_b = alt_b[3:]
+        alt_b = alt_b.rstrip("?").strip().rstrip(".")
+        antes = perg[:corte].strip()
+        antes_low = antes.lower()
+        melhor = -1
+        for m in (" nesse ", " nesta ", " neste ", " no ", " na ",
+                  " em ", " com ", " do ", " da ", " como "):
+            p = antes_low.rfind(m)
+            if p > melhor:
+                melhor = p
+        if melhor < 0:
+            return None, text
+        alt_a = antes[melhor + 1:].strip().rstrip(",")
+        if not (3 <= len(alt_a) <= 60 and 2 <= len(alt_b) <= 60):
+            return None, text
+        def _rot(s):
+            return s[:1].upper() + s[1:]
+        call = {"id": "call_" + uuid.uuid4().hex[:24],
+                "name": "AskUserQuestion",
+                "arguments": {"questions": [{
+                    "question": perg,
+                    "header": "Escolha",
+                    "options": [{"label": _rot(alt_a)},
+                                {"label": _rot(alt_b)}],
+                    "multiSelect": False}]}}
+        limpo = t[:ini].strip()
+        return call, (limpo if limpo else text)
+    except Exception:
+        return None, text
 
 def _eh_texto_plano(text):
     """Texto com cara de plano: longo o bastante e com vocabulario de plano
@@ -10322,6 +10380,12 @@ async def _anth_stream(request: Request, body: dict, model: str, mid: str):
             calls = _nc
             result["calls"] = _nc
             _qlog("retry-stream sem buffer ok | cartao anexado ao fim do stream")
+        if not calls:
+            _cp, _tl = _cartao_da_prosa(result.get("text", "") or "")
+            if _cp:
+                calls = [_cp]
+                result["calls"] = [_cp]
+                _qlog("sintese-prosa ok | cartao deterministico (stream)")
     if _qbuf:
         if not calls and _recusa_inventada(result.get("text", "") or ""):
             _nt, _nc = await _retry_recusa(request, body)
@@ -10337,6 +10401,12 @@ async def _anth_stream(request: Request, body: dict, model: str, mid: str):
             if _nc:
                 text, calls = _nt, _nc
                 result["text"], result["calls"] = _nt, _nc
+            if not calls:
+                _cp, _tl = _cartao_da_prosa(result.get("text", "") or "")
+                if _cp:
+                    text, calls = _tl, [_cp]
+                    result["text"], result["calls"] = _tl, [_cp]
+                    _qlog("sintese-prosa ok | cartao deterministico (qbuf)")
         if not calls and _execucao_em_curso(body) and _resposta_parada_execucao(body, result.get("text", "") or ""):
             _nt, _nc = await _retry_continuacao(request, body)
             if _nc:
