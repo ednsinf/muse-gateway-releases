@@ -9873,10 +9873,92 @@ def _cartao_da_lista(text):
         return None, text
 
 
+def _cartao_da_lista_inline(text):
+    """Sintese deterministica do cartao a partir de opcoes INLINE em
+    prosa: um rotulo em negrito com dois-pontos seguido de lista com
+    virgulas e ' e ' no fim (ex.: '**Blocos disponiveis:** vocabulario,
+    kanji e flashcards'). So dispara com sinal de convite a escolha no
+    texto; as opcoes sao as palavras do proprio modelo."""
+    try:
+        import re as _re
+        t = (text or "").strip()
+        if not t or _eh_texto_plano(t) or "plano" in t[:160].lower():
+            return None, text
+        m = _re.search(r"\*\*[^*\n]{2,40}:\*\*\s*([^\n]{20,400})", t)
+        if not m:
+            return None, text
+        seg = m.group(1).split(" — ")[0].split(" – ")[0].strip()
+        if ", " not in seg or " e " not in seg:
+            return None, text
+        partes = [p.strip() for p in seg.split(", ")]
+        ult = partes[-1]
+        if " e " not in ult:
+            return None, text
+        partes = partes[:-1] + [p.strip() for p in ult.split(" e ", 1)]
+        itens = []
+        for p in partes:
+            p = p.rstrip(".").strip()
+            rot, desc = p, ""
+            mm = _re.match(r"^(.+?)\s*\(([^)]{3,80})\)\s*$", p)
+            if mm:
+                rot, desc = mm.group(1).strip(), mm.group(2).strip()
+            rot = rot.replace("**", "").strip()
+            if not (2 <= len(rot) <= 40) or ":" in rot or "—" in rot:
+                return None, text
+            itens.append((rot, desc))
+        if not (3 <= len(itens) <= 8):
+            return None, text
+        low = t.lower()
+        sinais = ("me diz", "me fala", "quais ", "o que você quer",
+                  "o que voce quer", "posso incluir", "quer que eu",
+                  "escolh", "prefere", "toca n", "números que",
+                  "numeros que", "responda", "me confirm", "misturar")
+        if not any(s in low for s in sinais):
+            return None, text
+        cand = [l.strip() for l in t.split("\n") if l.strip()]
+        perg = ""
+        for l in reversed(cand):
+            if "?" in l and len(l) <= 300:
+                perg = l
+                break
+        if not perg:
+            for l in reversed(cand):
+                if any(s in l.lower() for s in sinais) and len(l) <= 300:
+                    perg = l.rstrip(":").strip()
+                    break
+        if not perg:
+            return None, text
+        multi = any(x in low for x in ("vários", "varios", "ao mesmo tempo",
+                                       "mais de um", "combinar",
+                                       "combinação", "combinacao"))
+        opts = []
+        for rot, desc in itens:
+            o = {"label": rot[:1].upper() + rot[1:]}
+            if desc:
+                o["description"] = desc
+            opts.append(o)
+        perguntas = []
+        for k in range(0, len(opts), 4):
+            perguntas.append({"question": perg, "header": "Escolha",
+                              "options": opts[k:k + 4],
+                              "multiSelect": bool(multi)})
+        call = {"id": "call_" + uuid.uuid4().hex[:24],
+                "name": "AskUserQuestion",
+                "arguments": {"questions": perguntas}}
+        limpo = t[:m.start()].strip()
+        return call, (limpo if limpo else text)
+    except Exception:
+        return None, text
+
+
 def _cartao_da_prosa(text):
     _c, _l = _cartao_da_lista(text)
     if _c:
         _qlog("sintese-lista ok | cartao deterministico (lista numerada)")
+        return _c, _l
+    _c, _l = _cartao_da_lista_inline(text)
+    if _c:
+        _qlog("sintese-inline ok | cartao deterministico (lista inline)")
         return _c, _l
     return _cartao_da_prosa_binaria(text)
 
