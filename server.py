@@ -10096,6 +10096,106 @@ async def _retry_recusa(request, body):
         _qlog(f"retry-recusa EXC | {type(e).__name__}")
         return "", None
 
+_DESVIO_LEITURA_MARCAS = ("não consigo", "nao consigo", "não posso",
+                          "nao posso", "me manda", "me envie",
+                          "envie a imagem", "manda a imagem",
+                          "aqui no chat", "desligada", "desligado",
+                          "sem acesso", "não tenho acesso",
+                          "nao tenho acesso", "fora do meu alcance",
+                          "não consigo abrir", "não consigo ler",
+                          "não está disponível", "nao esta disponivel")
+
+
+def _leitura_local_desviada(body, text):
+    """Caminho do arquivo local que o usuario pediu para ler, quando a
+    resposta desviou sem chamar ferramenta. O gateway roda no proprio
+    PC: so dispara se o arquivo EXISTE no disco (fato verificado, nao
+    frase da sessao)."""
+    try:
+        import re as _re
+        msgs = (body or {}).get("messages") or []
+        pedido = ""
+        for m in reversed(msgs):
+            if isinstance(m, dict) and m.get("role") == "user":
+                c = m.get("content")
+                if isinstance(c, str):
+                    pedido = c
+                elif isinstance(c, list):
+                    pedido = " ".join(
+                        b.get("text", "") for b in c
+                        if isinstance(b, dict) and b.get("type") == "text")
+                if pedido:
+                    break
+        if not pedido:
+            return None
+        plow = pedido.lower()
+        if not any(v in plow for v in ("leia", "abra", "veja", "olhe",
+                                       "mostre", "descreva", "analise",
+                                       "o que você vê", "o que voce ve")):
+            return None
+        caminhos = _re.findall(
+            r"[A-Za-z]:\\[^\s\"'<>|]+?\.(?:png|jpe?g|gif|webp|bmp|"
+            r"txt|md|json|py|ts|js|csv|log)", pedido)
+        alvo = None
+        for c in caminhos:
+            if os.path.exists(c):
+                alvo = c
+                break
+        if not alvo:
+            return None
+        low = (text or "").lower()
+        if not any(m in low for m in _DESVIO_LEITURA_MARCAS):
+            return None
+        return alvo
+    except Exception:
+        return None
+
+
+def _correcao_leitura(caminho):
+    return ("Correcao obrigatoria do gateway, com fato verificado: o "
+            "arquivo " + caminho + " EXISTE neste computador - o "
+            "gateway acabou de conferir o caminho no disco. Ler "
+            "arquivo local NAO depende de nenhuma ligacao, conexao ou "
+            "servico: a ferramenta de leitura desta sessao le o disco "
+            "deste PC diretamente. Chame a ferramenta de leitura em " +
+            caminho + " AGORA, neste turno, e responda a partir do "
+            "conteudo que ela retornar. Nao peca ao usuario para "
+            "enviar o arquivo, nao diga que a ligacao esta desligada "
+            "e nao responda de memoria.")
+
+
+async def _retry_leitura(request, body, caminho):
+    """Rodada extra quando a sessao desvia de ler um arquivo local que
+    existe: a correcao leva o fato verificado (o gateway conferiu o
+    disco), nao uma frase da sessao."""
+    try:
+        import copy as _copy
+        body2 = _copy.deepcopy(body)
+        msgs = list(body2.get("messages") or [])
+        msgs.append({"role": "user", "content": _correcao_leitura(caminho)})
+        body2["messages"] = msgs
+        result2 = {}
+        agen2 = run_chat_round(request, body2, "anthropic", result2)
+        try:
+            async for _ in agen2:
+                pass
+        finally:
+            await agen2.aclose()
+        t2 = result2.get("text", "") or ""
+        c2 = result2.get("calls")
+        if c2:
+            _qlog("retry-leitura ok | calls diretas")
+            return t2, c2
+        if t2 and not any(m in t2.lower() for m in _DESVIO_LEITURA_MARCAS):
+            _qlog("retry-leitura ok | texto corrigido")
+            return t2, None
+        _qlog("retry-leitura FALHOU | sessao repetiu o desvio")
+        return "", None
+    except Exception as e:
+        _qlog(f"retry-leitura EXC | {type(e).__name__}")
+        return "", None
+
+
 def _execucao_em_curso(body):
     """True quando a rodada continua a execucao de um plano aprovado:
     a ultima mensagem do usuario e um tool_result do loop, ou um pedido
@@ -10485,6 +10585,13 @@ async def _anth_stream(request: Request, body: dict, model: str, mid: str):
                 calls = [_cp]
                 result["calls"] = [_cp]
                 _qlog("sintese-prosa ok | cartao deterministico (stream)")
+    if not _qbuf and not calls:
+        _lp = _leitura_local_desviada(body, result.get("text", "") or "")
+        if _lp:
+            _nt, _nc = await _retry_leitura(request, body, _lp)
+            if _nc:
+                calls = _nc
+                result["calls"] = _nc
     if _qbuf:
         if not calls and _recusa_inventada(result.get("text", "") or ""):
             _nt, _nc = await _retry_recusa(request, body)
@@ -10495,6 +10602,17 @@ async def _anth_stream(request: Request, body: dict, model: str, mid: str):
                 text = _nt
                 result["text"] = _nt
                 _qbuf_parts = [_nt]
+        if not calls:
+            _lp = _leitura_local_desviada(body, result.get("text", "") or "")
+            if _lp:
+                _nt, _nc = await _retry_leitura(request, body, _lp)
+                if _nc:
+                    text, calls = _nt, _nc
+                    result["text"], result["calls"] = _nt, _nc
+                elif _nt and not _confirmacao_vazia(_nt):
+                    text = _nt
+                    result["text"] = _nt
+                    _qbuf_parts = [_nt]
         if not calls and (_deve_converter_questionario(body, result.get("text", "") or "")):
             _nt, _nc = await _retry_questionario(request, body)
             if _nc:
